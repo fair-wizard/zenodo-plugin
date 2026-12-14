@@ -1,0 +1,91 @@
+[project]
+name = "zenodo-plugin-service"
+version = "0.1.0"
+description = "Plugin Service for the Zenodo Submission Plugin"
+keywords = ["wizard", "plugin", "zenodo"]
+license = "MIT"
+classifiers = [
+    "Framework :: FastAPI",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+]
+requires-python = ">=3.13, <4"
+dependencies = [
+    "cryptography>=50,<52",
+    "fastapi>=0.120,<1.0",
+    "httpx>=0.27,<1.0",
+    "psycopg[binary]>=3.1,<4.0",
+    "pydantic-settings>=2.0,<3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "sentry-sdk>=3.0,<4.0",
+    "uvicorn",
+    "ruff",
+    "ty",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "src"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 80
+indent-width = 4
+include = ["src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D",
+    "CPY",
+    "PGH003",
+    "DOC",
+]
+preview = true
+
+[tool.ruff.lint.per-file-ignores]
+# Queries are built from table and column names in the code; values are bound.
+"**/database.py" = ["S608"]
+# Field names are the plugin's JSON.
+"**/plugin_settings.py" = ["N815"]
+# Endpoints take the user to require sign-in, also where it is not used.
+"**/app.py" = ["ARG001"]
+# The review and the upload steps read best in one place.
+"**/submissions.py" = [
+    "N815",
+    "C901",
+    "PLR0911",
+    "PLR0912",
+    "PLR0913",
+    "PLR0914",
+    "PLR0915",
+    "PLR0917",
+    "PLW0717",
+    "TRY301",
+]
+"**/wizard.py" = ["PLW0717"]
+"tests/**" = [
+    "ANN",
+    "ARG",
+    "C901",
+    "INP001",
+    "PLR0911",
+    "PLR2004",
+    "PLR6301",
+    "S",
+]
+
+[tool.ruff.format]
+quote-style = "single"
+indent-style = "space"
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"

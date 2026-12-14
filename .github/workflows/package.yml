@@ -1,0 +1,89 @@
+name: Package
+
+on:
+  push:
+
+env:
+  NODE_VERSION: '24'
+  PYTHON_VERSION: '3.13'
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-zip:
+    name: 'Plugin: ZIP Package'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: '[setup] Checkout Project'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: '[setup] Node.js ${{ matrix.node-version }}'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+            node-version: ${{ env.NODE_VERSION }}
+
+      - name: '[app] Install'
+        working-directory: ./plugin
+        run: npm ci
+
+      - name: '[app] Build'
+        working-directory: ./plugin
+        run: npm run build
+
+      - name: '[dist] Create artifact'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: plugin
+          path: ./plugin/dist
+
+      - name: '[release] Create ZIP'
+        if: github.ref_type == 'tag'
+        working-directory: ./plugin
+        run: |
+          cd dist
+          zip -r plugin.zip ./*
+
+      - name: '[release] Create GitHub Release'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        if: github.ref_type == 'tag'
+        with:
+          files: plugin/dist/plugin.zip
+
+  service-package:
+    name: 'Service: Python Package'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: '[setup] Checkout Project'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: '[setup] Install uv'
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: '[setup] Set up Python'
+        working-directory: ./service
+        run: uv python install
+
+      - name: '[app] Build'
+        working-directory: ./service
+        run: make build
+
+      - name: '[dist] Create artifact'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: service
+          path: ./service/dist
+
+      - name: '[release] Create GitHub Release'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        if: github.ref_type == 'tag'
+        with:
+          files: service/dist/*
