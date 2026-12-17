@@ -94,18 +94,33 @@ def safe_name(value: str) -> str:
     return re.sub(r'\s+', '-', cleaned)[:120] or 'document'
 
 
-def filename(document: dict, url: str | None = None) -> str:
-    """The document's name, with the extension the Wizard gives its files."""
-    extension = ''
+def extension(document: dict, url: str | None = None) -> str:
+    """The extension the Wizard gives the document's file, or '' if unknown.
+
+    Nothing in the Wizard says what a format produces: this is read from the
+    download link, or guessed from the format's name.
+    """
+    found = ''
     if url:
         path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
-        extension = pathlib.PurePosixPath(path).suffix
-    if not extension:
+        found = pathlib.PurePosixPath(path).suffix
+    if not found:
         format_name = document['format']['name'].lower()
         word = format_name.split()[0] if format_name else ''
-        extension = f'.{word}' if mimetypes.guess_type(f'x.{word}')[0] else ''
+        found = f'.{word}' if mimetypes.guess_type(f'x.{word}')[0] else ''
+    return found.lower()
+
+
+def filename(document: dict, url: str | None = None) -> str:
+    """The document's name, with the extension the Wizard gives its files."""
+    suffix = extension(document, url)
     name = safe_name(document['name'])
-    return name if name.lower().endswith(extension) else name + extension
+    return name if name.lower().endswith(suffix) else name + suffix
+
+
+def may_be_json(document: dict, url: str | None = None) -> bool:
+    """False only when the file is known to be something else."""
+    return extension(document, url) in {'', '.json'}
 
 
 def madmp_filename(project_name: str) -> str:

@@ -192,6 +192,11 @@ def check(submission_id: str, user: CurrentUser, http: Http) -> dict:
     return submissions.check(http, user, submission_id)
 
 
+@router.get('/submissions/{submission_id}/discard')
+def discard_preview(submission_id: str, user: CurrentUser, http: Http) -> dict:
+    return submissions.discard_preview(http, user, submission_id)
+
+
 @router.post('/submissions/{submission_id}/discard')
 def discard(submission_id: str, user: CurrentUser, http: Http) -> dict:
     return submissions.discard(http, user, submission_id)

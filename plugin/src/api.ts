@@ -86,6 +86,25 @@ export type Preparation =
           targetUrl?: string | null
       }
     | { status: 'unfinished'; submission: Submission }
+    /** The document was already submitted: a new draft only when asked for. */
+    | { status: 'submitted'; submissions: Submission[] }
+
+/** What discarding an unfinished upload does to Zenodo. */
+export type DiscardPlan = {
+    /**
+     * `none`: there is no draft. `delete`: the draft holds only what the plugin
+     * uploaded and is deleted. `keep`: it holds more, or was published, and
+     * stays. `unchanged`: it belongs to an earlier submission and stays.
+     * `unknown`: it cannot be checked and stays.
+     */
+    draft: 'none' | 'delete' | 'keep' | 'unchanged' | 'unknown'
+    draftUrl: string | null
+    /** Files the plugin uploaded. */
+    files: string[]
+    /** Files in the draft that the plugin did not upload, or that were changed. */
+    otherFiles: string[]
+    reason: string | null
+}
 
 export type ReviewRequest = {
     projectUuid: string
@@ -147,8 +166,9 @@ export const api = {
         request<{ submission?: Submission; review?: Preparation }>('POST', '/submissions', body),
     advance: (id: string) => request<Submission>('POST', `/submissions/${id}/advance`),
     check: (id: string) => request<Submission>('POST', `/submissions/${id}/check`),
+    discardPreview: (id: string) => request<DiscardPlan>('GET', `/submissions/${id}/discard`),
     discard: (id: string) =>
-        request<{ draftRemoved: boolean | null; draftUrl: string | null }>(
+        request<DiscardPlan & { draftRemoved: boolean | null }>(
             'POST',
             `/submissions/${id}/discard`,
         ),

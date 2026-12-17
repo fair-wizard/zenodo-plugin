@@ -289,3 +289,95 @@ def test_ineligible_document_is_refused_before_anything_else(bob, world):
     assert review['status'] == 'blocked'
     assert 'cannot be submitted' in review['reason']
     assert world.created_documents == 0
+
+
+def test_settings_of_a_single_workspace_wizard(alice, world):
+    world.single_workspace = True
+    world.settings['visibility'] = 'restricted'
+
+    review = alice.review(**PDF_ONLY)
+
+    assert review['status'] == 'ready'
+    assert review['metadata']['access_right'] == 'restricted'
+
+
+def test_madmp_in_another_format_is_refused(alice, world):
+    world.settings['madmpTemplates'][0]['formatUuid'] = fakes.PDF[1]
+    world.documents.append(
+        fakes.document(
+            '00000000-0000-0000-0000-000000000009',
+            (fakes.MADMP[0], fakes.PDF[1]),
+        ),
+    )
+
+    review = alice.review()
+
+    assert review['status'] == 'blocked'
+    assert 'not a JSON file' in review['reason']
+    assert review['canSendDocumentOnly']
+
+
+def test_madmp_that_does_not_parse_is_not_uploaded(alice, world):
+    review = ready_with_madmp(alice, world)
+    world.contents[world.documents[-1]['uuid']] = b'%PDF-1.7'
+
+    failed = alice.run(alice.approve(review))
+
+    assert 'not a JSON file' in failed['error']
+    assert world.creations == 0
+
+
+def test_document_submitted_in_another_tab_is_not_sent_again(alice, world):
+    first_tab = alice.review(**PDF_ONLY)
+    second_tab = alice.review(**PDF_ONLY)
+    done = alice.run(alice.approve(first_tab, **PDF_ONLY))
+
+    body = alice.request(fingerprint=second_tab['fingerprint'], **PDF_ONLY)
+    answer = alice.post('/submissions', body).json()
+
+    assert answer['review']['status'] == 'submitted'
+    assert [s['id'] for s in answer['review']['submissions']] == [done['id']]
+    assert world.creations == 1
+    separate = alice.review(separate=True, **PDF_ONLY)
+    assert separate['status'] == 'ready'
+
+
+def test_discard_keeps_a_draft_with_files_added_in_zenodo(alice, world):
+    world.fail_upload = 'My-DMP.pdf'
+    failed = upload(alice, **PDF_ONLY)
+    world.depositions['101']['files']['data.csv'] = b'added by hand'
+    url = f'/submissions/{failed["id"]}/discard'
+
+    preview = alice.get(url).json()
+    answer = alice.post(url).json()
+
+    assert preview['draft'] == 'keep'
+    assert preview['otherFiles'] == ['data.csv']
+    assert answer['draftRemoved'] is False
+    assert answer['draftUrl'].endswith('/101')
+    assert world.depositions['101']['files'] == {'data.csv': b'added by hand'}
+
+
+def test_discard_keeps_a_draft_whose_file_was_replaced(alice, world):
+    review = ready_with_madmp(alice, world)
+    world.fail_upload = 'Ocean-Study-maDMP.json'
+    failed = alice.run(alice.approve(review))
+    world.depositions['101']['files']['My-DMP.pdf'] = b'replaced by hand'
+
+    answer = alice.post(f'/submissions/{failed["id"]}/discard').json()
+
+    assert answer['draft'] == 'keep'
+    assert answer['otherFiles'] == ['My-DMP.pdf']
+    assert '101' in world.depositions
+
+
+def test_discard_preview_changes_nothing(alice, world):
+    world.fail_upload = 'My-DMP.pdf'
+    failed = upload(alice, **PDF_ONLY)
+
+    preview = alice.get(f'/submissions/{failed["id"]}/discard').json()
+
+    assert preview['draft'] == 'delete'
+    assert preview['otherFiles'] == []
+    assert '101' in world.depositions
+    assert alice.review(**PDF_ONLY)['status'] == 'unfinished'

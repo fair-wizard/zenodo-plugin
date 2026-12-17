@@ -21,6 +21,7 @@ _MAX_SECONDS = 120
 # A few kilobytes of compressed data can unpack to gigabytes.
 _PLAIN = {'Accept-Encoding': 'identity'}
 _OK = 200
+_BAD_REQUEST = 400
 _NOT_FOUND = 404
 _DENIED = (401, 403)
 
@@ -141,7 +142,12 @@ class Wizard:
             raise PluginError(msg, 502) from error
 
     def settings(self, workspace_uuid: str | None) -> PluginSettings:
-        """The plugin settings in force in the project's workspace."""
+        """The plugin settings in force in the project's workspace.
+
+        A Wizard with several workspaces is told which one. One with a single
+        workspace assigns it itself, as its own client never names it, and
+        refuses a request that does.
+        """
         response = None
         if workspace_uuid:
             response = self._request(
@@ -149,7 +155,9 @@ class Wizard:
                 '/bootstrap/workspace',
                 params={'w': workspace_uuid},
             )
-        if response is None or response.status_code == _NOT_FOUND:
+        if response is None or response.status_code == _BAD_REQUEST:
+            response = self._request('GET', '/bootstrap/workspace')
+        if response.status_code == _NOT_FOUND:
             response = self._request('GET', '/bootstrap')
         raw = self._json(response).get('pluginSettings') or {}
         return parse_settings(raw.get(PLUGIN_UUID))

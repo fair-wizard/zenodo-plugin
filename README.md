@@ -29,6 +29,15 @@ which it is found again if Zenodo's answer to its creation is lost.
 When updating a draft, the plugin replaces only files that are unchanged since it uploaded them,
 and changes metadata only if none of it was edited in Zenodo. It never publishes.
 
+A document already submitted to the same Zenodo gets a new draft only when the user asks for a
+separate submission; otherwise the dialog shows the existing one, also when it was submitted from
+another tab meanwhile. Discarding an unfinished upload first shows what happens in Zenodo, and
+deletes the draft only if the plugin created it and it holds nothing but the plugin's files.
+
+The maDMP must be a JSON file. Nothing in the Wizard says what a format produces, so the settings
+cannot offer only JSON formats: the service refuses an maDMP whose file is not JSON, before
+anything is sent to Zenodo.
+
 ## Setup
 
 ### Database

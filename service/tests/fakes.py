@@ -18,6 +18,7 @@ PACKAGE = '33333333-3333-3333-3333-333333333333'
 PDF = ('tpl-report', 'fmt-pdf')
 MADMP = ('tpl-madmp', 'fmt-json')
 PLUGIN = '896a8be2-67c3-4984-8e29-0925f45f5bf2'
+WORKSPACE = '55555555-5555-5555-5555-555555555555'
 
 
 TENANT = '44444444-4444-4444-4444-444444444444'
@@ -98,6 +99,10 @@ class World:
         self.fail_upload: str | None = None
         self.community_fails = False
         self.token_lifetime = 3600
+        # A Wizard with one workspace, which refuses to be told which.
+        self.single_workspace = False
+        # File contents by document, instead of the made-up ones.
+        self.contents: dict[str, bytes] = {}
 
     def transport(self) -> httpx.MockTransport:
         return transport(self.handle)
@@ -108,6 +113,11 @@ class World:
             return self.wizard(request, request.url.path.removeprefix('/api'))
         # Downloads go to the checked address, naming the host in a header.
         if request.headers.get('host') == 'files.example.org':
+            key = request.url.path.split('/')[1]
+            if key in self.contents:
+                return httpx.Response(200, content=self.contents[key])
+            if url.endswith('.json'):
+                return httpx.Response(200, json={'dmp': {'title': url}})
             return httpx.Response(200, content=f'content of {url}'.encode())
         if url.startswith(ZENODO):
             return self.zenodo(request, request.url.path)
@@ -133,6 +143,7 @@ class World:
                     'uuid': PROJECT,
                     'name': 'Ocean Study',
                     'knowledgeModelPackage': {'uuid': PACKAGE},
+                    'workspaceUuid': WORKSPACE,
                 },
             )
         if path == f'/projects/{PROJECT}/settings':
@@ -144,6 +155,16 @@ class World:
                     '_embedded': {'documents': self.documents},
                     'page': {'totalPages': 1},
                 },
+            )
+        if path == '/bootstrap/workspace':
+            named = request.url.params.get('w')
+            if (self.single_workspace and named) or (
+                not self.single_workspace and named != WORKSPACE
+            ):
+                return httpx.Response(400)
+            return httpx.Response(
+                200,
+                json={'pluginSettings': {PLUGIN: json.dumps(self.settings)}},
             )
         if path == '/bootstrap':
             return httpx.Response(

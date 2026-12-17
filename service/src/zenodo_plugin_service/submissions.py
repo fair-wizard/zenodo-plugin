@@ -37,6 +37,10 @@ _transferring: set[tuple[str, str, str]] = set()
 _transfers_guard = threading.Lock()
 # Zenodo's search of one's drafts lags behind their creation.
 _SEARCH_DELAY = dt.timedelta(seconds=90)
+_NOT_JSON = (
+    'The maDMP is not a JSON file. An administrator has to choose a JSON '
+    'format for the maDMP template in the plugin settings.'
+)
 
 
 class ReviewRequest(pydantic.BaseModel):
@@ -258,6 +262,21 @@ def review(
             'status': 'unfinished',
             'submission': serialize(unfinished, user),
         }
+    if not target and not request.separate:
+        # Submitted meanwhile, from another tab or by someone else: a new
+        # draft only when the user asks for a separate one.
+        submitted = [
+            row
+            for row in rows
+            if row['document_uuid'] == selected['uuid']
+            and row['destination'] == destination
+            and row['state'] in {'pending', 'done'}
+        ]
+        if submitted:
+            return {
+                'status': 'submitted',
+                'submissions': [serialize(row, user) for row in submitted],
+            }
 
     # Eligibility first: the action is offered on every document.
     plan = selection.plan(
@@ -303,6 +322,12 @@ def review(
     files: list[dict] = []
     for document, role in chosen:
         url = user.wizard.download_url(document['uuid'])
+        if role == 'madmp' and not selection.may_be_json(document, url):
+            return _blocked(
+                _NOT_JSON,
+                canSendDocumentOnly=plan.mode == 'withMadmp'
+                and plan.document_only_allowed,
+            )
         name = (
             selection.madmp_filename(project['name'])
             if role == 'madmp' and len(chosen) > 1
@@ -620,6 +645,22 @@ def _keep_lock(key: str, token: str) -> None:
         raise PluginError(msg, 409)
 
 
+def _check_json(item: dict, content: bytes) -> None:
+    if item['role'] != 'madmp':
+        return
+    try:
+        json.loads(content)
+    except ValueError:
+        raise PluginError(_NOT_JSON) from None
+
+
+def _check_madmp(user: User, row: dict) -> None:
+    """Refuse a maDMP that is not JSON before anything is sent to Zenodo."""
+    for item in row['files']:
+        if item['role'] == 'madmp' and item['status'] != 'uploaded':
+            _check_json(item, user.wizard.download(item['documentUuid']))
+
+
 def _upload_next(
     client: zenodo.Zenodo,
     user: User,
@@ -630,6 +671,7 @@ def _upload_next(
     item = next((f for f in files if f['status'] != 'uploaded'), None)
     if item:
         content = user.wizard.download(item['documentUuid'])
+        _check_json(item, content)
         _keep_lock(str(row['id']), token)
         digest = hashlib.md5(content, usedforsecurity=False).hexdigest()
         remote = drafts.checksums(client.deposition(row['deposition_id']))
@@ -701,6 +743,8 @@ def advance(http: httpx.Client, user: User, submission_id: str) -> dict:
         client = _account_client(http, user, row)
         database.update_submission(key, error=None)
         if not row['bucket_url']:
+            with _transfer(user):
+                _check_madmp(user, row)
             _open_draft(client, row)
         elif row['community'] and not row['community_status']:
             # A failure must not stop the upload: the user can select it.
@@ -727,38 +771,117 @@ def advance(http: httpx.Client, user: User, submission_id: str) -> dict:
     return serialize(_load(user, key), user)
 
 
-def discard(http: httpx.Client, user: User, submission_id: str) -> dict:
-    """Give up an unfinished attempt, removing the draft made only for it."""
+def _pending_to_discard(user: User, submission_id: str) -> dict:
     row = _own_pending(user, submission_id)
-    key = str(row['id'])
     if row['state'] != 'pending':
         msg = 'Only an unfinished upload can be discarded.'
         raise PluginError(msg)
+    return row
+
+
+def _discard_plan(http: httpx.Client, user: User, row: dict) -> dict:
+    """What discarding the attempt does to Zenodo.
+
+    `draft` is `none` (nothing was created), `delete` (the draft holds only
+    what the plugin put there), `keep` (it holds more, or is published),
+    `unchanged` (the draft belongs to an earlier submission) or `unknown`.
+    Only a draft whose every file the plugin recorded uploading is deleted.
+    """
+    uploaded = {
+        item['filename']: item['md5']
+        for item in row['files']
+        if item['status'] == 'uploaded'
+    }
+    plan: dict = {
+        'draft': 'none',
+        'draftUrl': row['draft_url'],
+        'files': sorted(uploaded),
+        'otherFiles': [],
+        'reason': None,
+        'depositionId': None,
+    }
+    if row['action'] != 'create':
+        return plan | {'draft': 'unchanged'}
+    if not row['draft_requested_at']:
+        return plan
+    try:
+        client = _account_client(http, user, row)
+        deposition_id = row['deposition_id']
+        if not deposition_id:
+            found = client.find_by_keyword(drafts.marker(str(row['id'])))
+            deposition_id = str(found['id']) if found else None
+        if not deposition_id:
+            return plan | {
+                'draft': 'unknown',
+                'reason': 'The draft was not found in Zenodo.',
+            }
+        deposition = client.deposition(deposition_id)
+    except zenodo.ZenodoError as error:
+        if error.gone:
+            return plan
+        return plan | {'draft': 'unknown', 'reason': error.message}
+    except PluginError as error:
+        return plan | {'draft': 'unknown', 'reason': error.message}
+    remote = drafts.checksums(deposition)
+    plan |= {
+        'draftUrl': deposition['links']['html'],
+        'files': sorted(
+            name for name, md5 in remote.items() if uploaded.get(name) == md5
+        ),
+        'otherFiles': sorted(
+            name for name, md5 in remote.items() if uploaded.get(name) != md5
+        ),
+        'depositionId': deposition_id,
+    }
+    if deposition['submitted']:
+        return plan | {'draft': 'keep', 'reason': 'It was published.'}
+    if plan['otherFiles']:
+        return plan | {
+            'draft': 'keep',
+            'reason': 'It holds files the plugin did not upload, or that '
+            'were changed in Zenodo.',
+        }
+    return plan | {'draft': 'delete'}
+
+
+def _public_plan(plan: dict) -> dict:
+    return {k: v for k, v in plan.items() if k != 'depositionId'}
+
+
+def discard_preview(
+    http: httpx.Client,
+    user: User,
+    submission_id: str,
+) -> dict:
+    """What discarding would do, for the user to confirm. Changes nothing."""
+    row = _pending_to_discard(user, submission_id)
+    return _public_plan(_discard_plan(http, user, row))
+
+
+def discard(http: httpx.Client, user: User, submission_id: str) -> dict:
+    """Give up an unfinished attempt, removing the draft made only for it."""
+    row = _pending_to_discard(user, submission_id)
+    key = str(row['id'])
     token = str(uuid.uuid4())
     if not database.lock_submission(key, token, _LOCK_SECONDS):
         msg = 'The upload is running. Try again in a moment.'
         raise PluginError(msg, 409)
-    removed: bool | None = None
     try:
         # It may have finished between the first look and the lock.
-        row = _load(user, key)
-        if row['state'] != 'pending':
-            msg = 'Only an unfinished upload can be discarded.'
-            raise PluginError(msg)
+        row = _pending_to_discard(user, key)
+        # Looked at again: the draft may have changed since the preview.
+        plan = _discard_plan(http, user, row)
+        removed: bool | None = None
         if row['action'] == 'create' and row['draft_requested_at']:
-            try:
-                client = _account_client(http, user, row)
-                deposition_id = row['deposition_id']
-                if not deposition_id:
-                    found = client.find_by_keyword(drafts.marker(key))
-                    deposition_id = str(found['id']) if found else None
-                if deposition_id:
-                    client.delete_deposition(deposition_id)
+            removed = plan['draft'] == 'none'
+            if plan['draft'] == 'delete':
+                try:
+                    _account_client(http, user, row).delete_deposition(
+                        plan['depositionId'],
+                    )
                     removed = True
-                else:
-                    removed = False
-            except PluginError:
-                removed = False
+                except PluginError as error:
+                    plan |= {'draft': 'unknown', 'reason': error.message}
         # Nothing of a new draft is left in Zenodo: keep nothing about it.
         if row['action'] == 'create' and (
             removed or not row['draft_requested_at']
@@ -768,7 +891,7 @@ def discard(http: httpx.Client, user: User, submission_id: str) -> dict:
             database.update_submission(key, state='discarded')
     finally:
         database.unlock_submission(key, token)
-    return {'draftRemoved': removed, 'draftUrl': row['draft_url']}
+    return _public_plan(plan) | {'draftRemoved': removed}
 
 
 def check(http: httpx.Client, user: User, submission_id: str) -> dict:
