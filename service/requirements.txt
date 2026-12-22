@@ -29,7 +29,7 @@ idna==3.22
     # via
     #   anyio
     #   httpx
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via fastapi
 psycopg==3.3.10
     # via zenodo-plugin-service (pyproject.toml)
