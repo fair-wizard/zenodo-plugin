@@ -47,7 +47,7 @@ pydantic-settings==2.16.4
     # via zenodo-plugin-service (pyproject.toml)
 python-dotenv==1.2.4
     # via pydantic-settings
-starlette==1.10.0
+starlette==1.11.2
     # via fastapi
 typing-extensions==4.16.0
     # via
